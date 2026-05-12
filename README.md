@@ -902,6 +902,185 @@ sequenceDiagram
     WTS-->>C: Transaction{SUCCESS}
 ```
 
+## 9. Individual Work: Order and War Flow Module (Iqbal Rafi Nuryana)
+
+This section is narrowed to the actual Order implementation that appears in the workspace artifacts:
+
+- `OrderServiceImpl`
+- `OrderStateFactory` and `OrderState` implementations (`PendingState`, `PaidState`, `PurchasedState`, `ShippedState`, `CompletedState`, `CancelledState`)
+- `OrderCatalogListener`, `OrderPaymentListener`
+- `OrderController`
+- `CreateOrderRequest`, `OrderResponse`
+- `UpdateOrderStatusRequest`, `RatingRequest`
+- `Order`, `OrderStatus`
+- `OrderServiceImplTest`, State Unit Tests, and Listener Tests
+
+The module is not just simple CRUD operations. It acts as the core state machine for the application, orchestrating the complex order lifecycle across inventory checks, payment processing, and delivery status without tightly coupling the domains.
+
+### Actual implementation scope
+
+| Concern | Class / Layer | Responsibility |
+|---|---|---|
+| Create new order | Controller + `CreateOrderRequest` | Accept checkout payload, initialize `Order` in `PENDING` state, and trigger async events. |
+| View order details | Controller + `OrderResponse` | Return current state, product references, and metadata of a specific transaction. |
+| Handle payment result | `OrderPaymentListener` | Listen for `PaymentResultEvent` from the Wallet module to shift order state to `PAID` or `CANCELLED`. |
+| Handle stock routing | `OrderCatalogListener` | Listen for `StockResultEvent` from the Catalog module to shift order state to `PURCHASED` or `CANCELLED`. |
+| Update manual status | `OrderServiceImpl` + `UpdateOrderStatusRequest` | Transition order to `SHIPPED` or `COMPLETED` based on Jastiper/Titiper actions. |
+| Rate completed order | Controller + `RatingRequest` | Allow user to rate the transaction once the state reaches `COMPLETED`. |
+
+### Detailed container view
+
+```mermaid
+graph TB
+    Client["Client / Frontend"]
+    Broker["Event Broker / Bus"]
+
+    subgraph ordermodule["Order Module"]
+        direction TB
+        C1["REST Controllers\n/api/orders\n/api/orders/{id}\n/api/orders/{id}/status"]
+        S1["OrderServiceImpl"]
+        F1["OrderStateFactory\n& State Classes"]
+        L1["Event Listeners\nOrderCatalogListener\nOrderPaymentListener"]
+        D1["DTOs\nCreateOrderRequest\nOrderResponse\nUpdateOrderStatusRequest\nRatingRequest"]
+        M1["Models\nOrder\nOrderStatus"]
+    end
+
+    DB[("PostgreSQL")]
+    Catalog["Catalog Module"]
+    Wallet["Wallet Module"]
+
+    Client --> C1
+    C1 --> D1
+    C1 --> S1
+    S1 --> F1
+    L1 --> S1
+    S1 --> M1
+    F1 --> M1
+    S1 --> DB
+    
+    S1 -->|"Publish OrderCreatedEvent"| Broker
+    Broker -->|"PaymentResultEvent"| L1
+    Broker -->|"StockResultEvent"| L1
+
+    style ordermodule fill:#1E1B4B,color:#E0E7FF,stroke:#6366F1
+    style C1 fill:#F97316,color:#fff,stroke:#EA580C
+    style S1 fill:#6366F1,color:#fff,stroke:#4F46E5
+    style F1 fill:#0EA5E9,color:#fff,stroke:#0284C7
+    style L1 fill:#10B981,color:#fff,stroke:#059669
+    style DB fill:#3ECF8E,color:#fff,stroke:#22C55E
+```
+
+### Component view
+
+```mermaid
+graph TB
+    Controller["OrderController"]
+    OrderDTO["Order DTOs"]
+    OrderService["OrderServiceImpl"]
+    StateFactory["OrderStateFactory"]
+    StateClasses["State Pattern\nPending, Paid, Purchased, etc."]
+    OrderRepo["OrderRepository"]
+    Domain["Domain Models\nOrder, OrderStatus"]
+    CatalogListener["OrderCatalogListener"]
+    PaymentListener["OrderPaymentListener"]
+    DB["Database"]
+
+    Controller --> OrderDTO
+    Controller --> OrderService
+
+    OrderService --> StateFactory
+    OrderService --> StateClasses
+    OrderService --> OrderRepo
+    OrderService --> Domain
+
+    CatalogListener --> OrderService
+    PaymentListener --> OrderService
+
+    StateClasses --> Domain
+    OrderRepo --> DB
+
+    style StateClasses fill:#8B5CF6,color:#fff,stroke:#7C3AED
+    style OrderService fill:#6366F1,color:#fff,stroke:#4F46E5
+    style CatalogListener fill:#0EA5E9,color:#fff,stroke:#0284C7
+    style PaymentListener fill:#10B981,color:#fff,stroke:#059669
+```
+
+### Implementation flows
+
+#### 1. Create Order Initialization
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant Ctrl as Order Controller
+    participant Svc as OrderServiceImpl
+    participant Repo as OrderRepository
+    participant Event as ApplicationEventPublisher
+
+    C->>Ctrl: POST /api/orders
+    Ctrl->>Svc: validate CreateOrderRequest
+    Svc->>Repo: persist new Order (Status: PENDING)
+    Repo-->>Svc: saved order
+    Svc->>Event: publish OrderCreatedEvent
+    Svc-->>Ctrl: OrderResponse
+    Ctrl-->>C: success response (Order ID)
+```
+
+#### 2. Async Coordination via Event Listeners
+
+```mermaid
+sequenceDiagram
+    participant Event as Event Broker
+    participant PL as OrderPaymentListener
+    participant Svc as OrderServiceImpl
+    participant State as PaidState (OrderState)
+    participant Repo as OrderRepository
+
+    Event->>PL: PaymentResultEvent (Success)
+    PL->>Svc: processPayment(orderId)
+    Svc->>Repo: load Order
+    Svc->>State: handlePayment(Order context)
+    State-->>Svc: shift state to PAID
+    Svc->>Repo: save updated Order
+```
+
+#### 3. Manual Status Transition
+
+```mermaid
+sequenceDiagram
+    participant U as Jastiper/Titiper
+    participant Ctrl as Order Controller
+    participant Svc as OrderServiceImpl
+    participant State as PurchasedState / ShippedState
+    participant Repo as OrderRepository
+
+    U->>Ctrl: PATCH /api/orders/{id}/status
+    Ctrl->>Svc: UpdateOrderStatusRequest
+    Svc->>Repo: load Order
+    Svc->>State: attempt valid state transition
+    State-->>Svc: apply specific lifecycle logic
+    Svc->>Repo: save updated Order
+    Svc-->>Ctrl: OrderResponse
+    Ctrl-->>U: updated order state
+```
+
+### Data model detail
+
+| Model | Key Fields | Why It Exists |
+|---|---|---|
+| `Order` | id, userId, productId, status, rating, timestamps | Main transaction record tracking who bought what and its current lifecycle state |
+| `OrderStatus` | PENDING, PAID, PURCHASED, SHIPPED, COMPLETED, CANCELLED | Enumeration of all valid lifecycle states ensuring strict ordering and predictability |
+
+### DTO detail
+
+| DTO | Direction | Purpose |
+|---|---|---|
+| `CreateOrderRequest` | Inbound | Accept necessary references (product, user) to begin a transaction |
+| `OrderResponse` | Outbound | Return safe order details including current status without exposing internals |
+| `UpdateOrderStatusRequest` | Inbound | Request a manual status transition (e.g., Shipped or Completed) |
+| `RatingRequest` | Inbound | Submit a numeric rating/review for a successfully completed order |
+
+
 
 ## 11. Conclusion
 The current architecture is suitable for the current stage of the project because it keeps development, integration, and deployment relatively simple. Using a modular monolith allows the team to implement features more quickly while maintaining consistent communication between modules such as Authentication, Inventory, Order, and Wallet.
