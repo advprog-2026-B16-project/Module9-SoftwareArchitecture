@@ -1081,6 +1081,219 @@ sequenceDiagram
 | `RatingRequest` | Inbound | Submit a numeric rating/review for a successfully completed order |
 
 
+## 10. Individual Work: Inventory and Catalog Module (Humam Al-labib)
+
+This section is narrowed to the actual Inventory/Catalog implementation that appears in the workspace artifacts:
+
+* `InventoryServiceImpl`
+* `CatalogRetrievalServiceImpl`
+* `CatalogManagementServiceImpl`
+* `InventoryCreateRequest`, `InventoryUpdateRequest`
+* `InventoryResponse`
+* `CatalogSearchRequest`, `CatalogResponse`
+* `StockAdjustmentRequest`
+* `InventoryItem`, `CatalogItem`, `ItemCategory`, `ItemStatus`
+* `InventoryCatalogFinalCoverageTest`
+
+The module is not just "inventory management". It is the operational boundary for product storage, catalog publishing, stock maintenance, product discovery, and inventory consistency across the platform.
+
+### Actual implementation scope
+
+| Concern                   | Class / Layer                                          | Responsibility                                  |
+| ------------------------- | ------------------------------------------------------ | ----------------------------------------------- |
+| Add new inventory item    | Controller + `InventoryCreateRequest`                  | Accept item payload and create inventory data   |
+| Update inventory item     | Controller + `InventoryUpdateRequest`                  | Edit item information, stock, and metadata      |
+| View catalog              | Controller + `CatalogResponse`                         | Return published catalog items for users        |
+| Search catalog            | `CatalogRetrievalServiceImpl` + `CatalogSearchRequest` | Search products by keyword, category, or seller |
+| Manage stock              | `InventoryServiceImpl` + `StockAdjustmentRequest`      | Increase or decrease item stock safely          |
+| Publish/unpublish item    | `CatalogManagementServiceImpl`                         | Control catalog visibility and item lifecycle   |
+| Retrieve inventory detail | Controller + `InventoryResponse`                       | Return item detail, stock data, and status      |
+
+### Detailed container view
+
+```mermaid
+graph TB
+    Client["Client / Frontend"]
+    Seller["Seller / Jastiper Frontend"]
+
+    subgraph inventorycatalog["Inventory & Catalog Module"]
+        direction TB
+        C1["REST Controllers\n/api/inventory\n/api/catalog\n/api/stock/*"]
+        S1["InventoryServiceImpl"]
+        S2["CatalogRetrievalServiceImpl"]
+        S3["CatalogManagementServiceImpl"]
+        D1["DTOs\nInventoryCreateRequest\nInventoryUpdateRequest\nInventoryResponse"]
+        D2["DTOs\nCatalogSearchRequest\nCatalogResponse\nStockAdjustmentRequest"]
+        M1["Models\nInventoryItem\nCatalogItem\nItemCategory\nItemStatus"]
+    end
+
+    DB[("PostgreSQL")]
+    Order["Order Module"]
+    Wallet["Wallet Module"]
+
+    Client --> C1
+    Seller --> C1
+    C1 --> D1
+    C1 --> D2
+    C1 --> S1
+    C1 --> S2
+    C1 --> S3
+    S1 --> M1
+    S2 --> M1
+    S3 --> M1
+    S1 --> DB
+    S2 --> DB
+    S3 --> DB
+    S1 --> Order
+    S1 --> Wallet
+
+    style inventorycatalog fill:#1E1B4B,color:#E0E7FF,stroke:#6366F1
+    style C1 fill:#F97316,color:#fff,stroke:#EA580C
+    style S1 fill:#6366F1,color:#fff,stroke:#4F46E5
+    style S2 fill:#0EA5E9,color:#fff,stroke:#0284C7
+    style S3 fill:#10B981,color:#fff,stroke:#059669
+    style DB fill:#3ECF8E,color:#fff,stroke:#22C55E
+```
+
+### Component view
+
+```mermaid
+graph TB
+    Controller["Inventory/Catalog Controllers"]
+    InventoryDTO["Inventory DTOs"]
+    CatalogDTO["Catalog DTOs"]
+    StockDTO["Stock DTOs"]
+    InventoryService["InventoryServiceImpl"]
+    CatalogRead["CatalogRetrievalServiceImpl"]
+    CatalogWrite["CatalogManagementServiceImpl"]
+    InventoryRepo["InventoryRepository"]
+    CatalogRepo["CatalogRepository"]
+    Domain["Domain Models\nInventoryItem, CatalogItem"]
+    Validation["Validation + Business Rules"]
+    DB["Database"]
+
+    Controller --> InventoryDTO
+    Controller --> CatalogDTO
+    Controller --> StockDTO
+    Controller --> InventoryService
+    Controller --> CatalogRead
+    Controller --> CatalogWrite
+
+    InventoryService --> Validation
+    InventoryService --> InventoryRepo
+    InventoryService --> Domain
+    CatalogRead --> CatalogRepo
+    CatalogRead --> Domain
+    CatalogWrite --> CatalogRepo
+    CatalogWrite --> InventoryRepo
+    CatalogWrite --> Domain
+
+    InventoryRepo --> DB
+    CatalogRepo --> DB
+
+    style Validation fill:#8B5CF6,color:#fff,stroke:#7C3AED
+    style InventoryService fill:#6366F1,color:#fff,stroke:#4F46E5
+    style CatalogRead fill:#0EA5E9,color:#fff,stroke:#0284C7
+    style CatalogWrite fill:#10B981,color:#fff,stroke:#059669
+```
+
+### Implementation flows
+
+#### 1. Add and update inventory item
+
+```mermaid
+sequenceDiagram
+    participant S as Seller
+    participant Ctrl as Inventory Controller
+    participant Svc as InventoryServiceImpl
+    participant Repo as InventoryRepository
+    participant Resp as InventoryResponse
+
+    S->>Ctrl: POST /api/inventory
+    Ctrl->>Svc: validate InventoryCreateRequest
+    Svc->>Repo: persist new InventoryItem
+    Repo-->>Svc: saved item
+    Svc-->>Ctrl: inventory result
+    Ctrl-->>S: success response
+
+    S->>Ctrl: PUT /api/inventory/{itemId}
+    Ctrl->>Svc: InventoryUpdateRequest
+    Svc->>Repo: update inventory data
+    Repo-->>Svc: updated item
+    Svc-->>Resp: create inventory response
+    Resp-->>Ctrl: InventoryResponse
+    Ctrl-->>S: updated item detail
+```
+
+#### 2. Catalog retrieval and product search
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant Ctrl as Catalog Controller
+    participant Svc as CatalogRetrievalServiceImpl
+    participant Repo as CatalogRepository
+    participant Order as Order Module
+
+    C->>Ctrl: GET /api/catalog
+    Ctrl->>Svc: fetch catalog items
+    Svc->>Repo: load published products
+    Repo-->>Svc: item list
+    Svc-->>Ctrl: CatalogResponse
+    Ctrl-->>C: catalog data
+
+    C->>Ctrl: GET /api/catalog/search
+    Ctrl->>Svc: CatalogSearchRequest
+    Svc->>Repo: search by keyword/category
+    Repo-->>Svc: filtered items
+    Svc->>Order: request popularity metrics
+    Order-->>Svc: successful order count
+    Svc-->>Ctrl: enriched catalog response
+    Ctrl-->>C: searchable catalog view
+```
+
+#### 3. Stock adjustment workflow
+
+```mermaid
+sequenceDiagram
+    participant S as Seller
+    participant Ctrl as Stock Controller
+    participant Svc as InventoryServiceImpl
+    participant Repo as InventoryRepository
+
+    S->>Ctrl: PATCH /api/stock/update
+    Ctrl->>Svc: StockAdjustmentRequest
+    Svc->>Repo: update available stock
+    Repo-->>Svc: stock persisted
+    Svc-->>Ctrl: InventoryResponse
+    Ctrl-->>S: updated stock information
+```
+
+#### 4. Catalog publish and status transition
+
+```mermaid
+sequenceDiagram
+    participant A as Admin/Seller
+    participant Ctrl as Catalog Management Controller
+    participant Svc as CatalogManagementServiceImpl
+    participant IR as InventoryRepository
+    participant CR as CatalogRepository
+
+    A->>Ctrl: GET /api/catalog/manage
+    Ctrl->>Svc: fetch inventory items
+    Svc->>CR: load published and unpublished items
+    CR-->>Svc: item list
+    Svc-->>Ctrl: management dashboard
+    Ctrl-->>A: catalog data
+
+    A->>Ctrl: PATCH /api/catalog/status
+    Ctrl->>Svc: update item status
+    Svc->>CR: update catalog visibility
+    Svc->>IR: synchronize inventory state
+    Svc-->>Ctrl: updated status
+    Ctrl-->>A: publish/unpublish result
+```
+
 
 ## 11. Conclusion
 The current architecture is suitable for the current stage of the project because it keeps development, integration, and deployment relatively simple. Using a modular monolith allows the team to implement features more quickly while maintaining consistent communication between modules such as Authentication, Inventory, Order, and Wallet.
