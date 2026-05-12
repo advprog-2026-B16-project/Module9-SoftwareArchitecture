@@ -259,3 +259,30 @@ graph TB
 - use Redis cache and rate limiting to reduce excessive requests during flash-sale periods
 - use a message queue for asynchronous processing such as transaction logging, notification events, and background processing
 - split databases gradually to reduce contention caused by multiple modules accessing the same tables simultaneously
+
+### Why This Architecture Is Better for Future Growth
+This future architecture improves scalability and fault isolation without forcing the system into overly complex enterprise microservices too early.
+
+The separation focuses mainly on modules with the highest operational risk:
+- stock reservation
+- checkout concurrency
+- wallet deduction
+- refund processing
+- transaction recording
+
+By isolating these responsibilities, failures in one module are less likely to affect the entire platform, and the system becomes easier to scale gradually as traffic increases.
+
+### Why Risk Storming Is Applied
+Risk storming is applied to analyze potential architectural problems that may appear as the JSON platform grows in scale and complexity. Although the current modular monolith architecture is sufficient for MVP development, future growth can introduce new operational risks that are not visible during small-scale usage.
+
+The technique helps the team identify which parts of the system are most vulnerable under higher traffic, concurrency, and transaction volume. This is especially important because the platform contains several critical operations such as:
+- concurrent checkout during flash-sale or war sessions
+- wallet balance deduction and refund processing
+- stock reservation and inventory updates
+- KYC verification and transaction monitoring
+
+Without early risk analysis, these operations may lead to overselling, inconsistent wallet balances, duplicate transactions, or performance bottlenecks when many users access the system simultaneously.
+
+By applying risk storming, the team can proactively evaluate the limitations of the current architecture and plan future improvements before failures occur in production. The results of the discussion also help determine which modules may eventually require stronger isolation, separate databases, caching strategies, asynchronous processing, or better scalability mechanisms.
+
+Therefore, risk storming is not only used to identify technical weaknesses, but also to guide future architectural decisions in a more structured and scalable way.
