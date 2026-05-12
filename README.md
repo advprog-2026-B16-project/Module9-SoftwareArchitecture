@@ -286,3 +286,226 @@ Without early risk analysis, these operations may lead to overselling, inconsist
 By applying risk storming, the team can proactively evaluate the limitations of the current architecture and plan future improvements before failures occur in production. The results of the discussion also help determine which modules may eventually require stronger isolation, separate databases, caching strategies, asynchronous processing, or better scalability mechanisms.
 
 Therefore, risk storming is not only used to identify technical weaknesses, but also to guide future architectural decisions in a more structured and scalable way.
+
+
+## 7. Individual Work: Authentication and Profile Module (Naufal Zafran Fadil)
+
+### Actual implementation scope
+
+| Concern | Class / Layer | Responsibility |
+|---|---|---|
+| Register new user | Controller + `UserRegistrationRequest` | Accept registration payload and create a default Titipers account |
+| Login | Controller + `UserLoginRequest` / `UserLoginResponse` | Authenticate credentials and return token plus user summary |
+| View profile | Controller + `UserProfileResponse` | Return public profile data and success metrics |
+| Edit profile | `UserServiceImpl` + `UserProfileUpdateRequest` | Update profile fields such as full name, bio, location, and avatar |
+| Submit KYC | Controller + `UpgradeRequestSubmissionRequest` | Save a pending Jastiper upgrade request |
+| List KYC requests | `UpgradeRequestRetrievalServiceImpl` | Return upgrade requests for admin review |
+| Approve / reject KYC | `UpgradeRequestStatusChangeServiceImpl` + `UpgradeRequestStatusChangeRequest` | Apply admin decision and update user role / status |
+
+### Detailed container view
+
+```mermaid
+graph TB
+    Client["Client / Frontend"]
+    Admin["Admin Frontend"]
+
+    subgraph authprofile["Auth & Profile Module"]
+        direction TB
+        C1["REST Controllers: /api/register, /api/login, /api/profile, /api/upgrade-request/*"]
+        S1["UserServiceImpl"]
+        S2["UpgradeRequestRetrievalServiceImpl"]
+        S3["UpgradeRequestStatusChangeServiceImpl"]
+        D1["DTOs: UserRegistrationRequest, UserLoginRequest, UserLoginResponse, UserProfileUpdateRequest, UserProfileResponse"]
+        D2["DTOs: UpgradeRequestSubmissionRequest, UpgradeRequestResponse, UpgradeRequestStatusChangeRequest"]
+        M1["Models: User, UpgradeRequest, UserRole, UserStatus"]
+    end
+
+    DB[("PostgreSQL")]
+    Order["Order Module"]
+    Wallet["Wallet Module"]
+
+    Client --> C1
+    Admin --> C1
+    C1 --> D1
+    C1 --> D2
+    C1 --> S1
+    C1 --> S2
+    C1 --> S3
+    S1 --> M1
+    S2 --> M1
+    S3 --> M1
+    S1 --> DB
+    S2 --> DB
+    S3 --> DB
+    S1 --> Order
+    S1 --> Wallet
+
+    style authprofile fill:#1E1B4B,color:#E0E7FF,stroke:#6366F1
+    style C1 fill:#F97316,color:#fff,stroke:#EA580C
+    style S1 fill:#6366F1,color:#fff,stroke:#4F46E5
+    style S2 fill:#0EA5E9,color:#fff,stroke:#0284C7
+    style S3 fill:#10B981,color:#fff,stroke:#059669
+    style DB fill:#3ECF8E,color:#fff,stroke:#22C55E
+```
+
+### Component view
+
+```mermaid
+graph TB
+    Controller["Auth/Profile Controllers"]
+    LoginDTO["Login / Register DTOs"]
+    ProfileDTO["Profile DTOs"]
+    KycDTO["Upgrade Request DTOs"]
+    UserService["UserServiceImpl"]
+    KycRead["UpgradeRequestRetrievalServiceImpl"]
+    KycWrite["UpgradeRequestStatusChangeServiceImpl"]
+    UserRepo["UserRepository"]
+    UpgradeRepo["UpgradeRequestRepository"]
+    Domain["Domain Models\nUser, UpgradeRequest"]
+    AuthN["Authentication + Authorization"]
+    DB["Database"]
+
+    Controller --> LoginDTO
+    Controller --> ProfileDTO
+    Controller --> KycDTO
+    Controller --> UserService
+    Controller --> KycRead
+    Controller --> KycWrite
+
+    UserService --> AuthN
+    UserService --> UserRepo
+    UserService --> Domain
+    KycRead --> UpgradeRepo
+    KycRead --> Domain
+    KycWrite --> UpgradeRepo
+    KycWrite --> UserRepo
+    KycWrite --> Domain
+
+    UserRepo --> DB
+    UpgradeRepo --> DB
+
+    style AuthN fill:#8B5CF6,color:#fff,stroke:#7C3AED
+    style UserService fill:#6366F1,color:#fff,stroke:#4F46E5
+    style KycRead fill:#0EA5E9,color:#fff,stroke:#0284C7
+    style KycWrite fill:#10B981,color:#fff,stroke:#059669
+```
+
+### Implementation flows
+
+#### 1. Registration and login
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant Ctrl as Auth Controller
+    participant Svc as UserServiceImpl
+    participant Repo as UserRepository
+    participant Resp as UserLoginResponse
+
+    C->>Ctrl: POST /api/register
+    Ctrl->>Svc: validate UserRegistrationRequest
+    Svc->>Repo: persist new User with default Titipers role
+    Repo-->>Svc: saved user
+    Svc-->>Ctrl: registration result
+    Ctrl-->>C: success response
+
+    C->>Ctrl: POST /api/login
+    Ctrl->>Svc: authenticate UserLoginRequest
+    Svc->>Repo: load user by email
+    Repo-->>Svc: user + role + status
+    Svc-->>Resp: create token payload
+    Resp-->>Ctrl: UserLoginResponse
+    Ctrl-->>C: token, role, status, profile summary
+```
+
+#### 2. Profile update and public profile retrieval
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant Ctrl as Profile Controller
+    participant Svc as UserServiceImpl
+    participant Repo as UserRepository
+    participant Order as Order Module
+
+    C->>Ctrl: PUT /api/profile
+    Ctrl->>Svc: UserProfileUpdateRequest
+    Svc->>Repo: update fullName, bio, location, avatarUrl
+    Repo-->>Svc: updated user
+    Svc-->>Ctrl: UserProfileResponse
+    Ctrl-->>C: updated profile
+
+    C->>Ctrl: GET /api/profile/{userId}
+    Ctrl->>Svc: fetch profile
+    Svc->>Repo: load user data
+    Svc->>Order: request success transaction count
+    Order-->>Svc: successfulTransactions
+    Svc-->>Ctrl: UserProfileResponse
+    Ctrl-->>C: public profile view
+```
+
+#### 3. Submit KYC upgrade request
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant Ctrl as Upgrade Request Controller
+    participant Svc as UpgradeRequestRetrievalServiceImpl
+    participant Repo as UpgradeRequestRepository
+
+    U->>Ctrl: POST /api/upgrade-request/submit
+    Ctrl->>Svc: UpgradeRequestSubmissionRequest
+    Svc->>Repo: save request with Pending status
+    Repo-->>Svc: request persisted
+    Svc-->>Ctrl: UpgradeRequestResponse
+    Ctrl-->>U: pending verification response
+```
+
+#### 4. Admin review and status transition
+
+```mermaid
+sequenceDiagram
+    participant A as Admin
+    participant Ctrl as Admin Controller
+    participant Svc as UpgradeRequestStatusChangeServiceImpl
+    participant UR as UserRepository
+    participant RR as UpgradeRequestRepository
+
+    A->>Ctrl: GET /api/upgrade-request/get-all
+    Ctrl->>Svc: fetch requests
+    Svc->>RR: load all pending and historical requests
+    RR-->>Svc: request list
+    Svc-->>Ctrl: request list
+    Ctrl-->>A: dashboard data
+
+    A->>Ctrl: PATCH /api/upgrade-request/status
+    Ctrl->>Svc: UpgradeRequestStatusChangeRequest
+    Svc->>RR: update request status
+    Svc->>UR: promote user or keep status unchanged
+    Svc-->>Ctrl: updated status
+    Ctrl-->>A: approval or rejection result
+```
+
+### Data model detail
+
+| Model | Key Fields | Why It Exists |
+|---|---|---|
+| `User` | id, email, password, username, fullName, role, status, profile fields | Main identity and authorization record |
+| `UpgradeRequest` | id, requester, credential, social media URL, status, timestamps | Tracks KYC / Jastiper upgrade lifecycle |
+| `UserRole` | Titipers, Jastiper, Admin | Encodes access level |
+| `UserStatus` | Active, Pending, Banned | Encodes moderation and lifecycle state |
+
+### DTO detail
+
+| DTO | Direction | Purpose |
+|---|---|---|
+| `UserRegistrationRequest` | Inbound | Register a new user |
+| `UserLoginRequest` | Inbound | Authenticate a user |
+| `UserLoginResponse` | Outbound | Return token and account summary |
+| `UserProfileUpdateRequest` | Inbound | Update profile fields |
+| `UserProfileResponse` | Outbound | Show public profile plus success metrics |
+| `UpgradeRequestSubmissionRequest` | Inbound | Submit KYC request |
+| `UpgradeRequestResponse` | Outbound | Return request summary and status |
+| `UpgradeRequestStatusChangeRequest` | Inbound | Approve or reject KYC |
+
+
