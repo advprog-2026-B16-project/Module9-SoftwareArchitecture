@@ -509,3 +509,405 @@ sequenceDiagram
 | `UpgradeRequestStatusChangeRequest` | Inbound | Approve or reject KYC |
 
 
+## 8. Indiviual Work: Wallet and Transaction Module (Erik Wilbert)
+### Container Diagram — Wallet & Transaction in System Context
+```mermaid
+graph TB
+    User["Browser / Mobile Client"]
+    Admin["Admin Frontend"]
+ 
+    subgraph Vercel["Vercel"]
+        FE["Next.js Frontend"]
+    end
+ 
+    subgraph AWS["AWS EC2 — Docker Container"]
+        subgraph walletmod["  Wallet & Transaction Module  "]
+            WC["WalletController\n/api/wallet"]
+            TC["TransactionController\n/api/transaction"]
+            WTS["WalletTransactionServiceImpl"]
+            WS["WalletServiceImpl"]
+            TrS["TransactionServiceImpl"]
+            WRepo["WalletRepository"]
+            TrRepo["TransactionRepository"]
+        end
+ 
+        subgraph authmod["  Auth & Profile Module  "]
+            AuthCtrl["Auth Controllers\n/api/auth  /api/profile"]
+            UserSvc["UserServiceImpl"]
+        end
+ 
+        subgraph ordermod["  Order Module  "]
+            OrderSvc["Order Service\n/api/order"]
+        end
+ 
+        subgraph catalogmod["  Catalog Module  "]
+            CatalogCtrl["Catalog Controllers\n/api/catalog"]
+            CatalogSvc["CatalogService"]
+            CatalogRepo["CatalogRepository"]
+        end
+    end
+ 
+    subgraph Supabase["Supabase"]
+        DB[("PostgreSQL")]
+    end
+ 
+    User --> FE
+    Admin --> FE
+    FE -->|"HTTPS REST"| WC
+    FE -->|"HTTPS REST"| TC
+    FE -->|"HTTPS REST"| AuthCtrl
+    FE -->|"HTTPS REST"| OrderSvc
+    FE -->|"HTTPS REST"| CatalogCtrl
+ 
+    WC --> WTS
+    TC --> WTS
+    WTS --> WS
+    WTS --> TrS
+    WS --> WRepo
+    TrS --> TrRepo
+    WRepo --> DB
+    TrRepo --> DB
+ 
+    CatalogCtrl --> CatalogSvc
+    CatalogSvc --> CatalogRepo
+    CatalogRepo --> DB
+ 
+    AuthCtrl --> UserSvc
+    UserSvc --> DB
+    OrderSvc --> DB
+ 
+    WTS -.->|"payment / refund"| OrderSvc
+    UserSvc -.->|"createWallet on register"| WS
+ 
+    style walletmod fill:#f0f4ff,color:#1e293b,stroke:#94a3b8,stroke-width:1.5px
+    style authmod fill:#f0f4ff,color:#1e293b,stroke:#94a3b8,stroke-width:1.5px
+    style ordermod fill:#f0f4ff,color:#1e293b,stroke:#94a3b8,stroke-width:1.5px
+    style catalogmod fill:#f0f4ff,color:#1e293b,stroke:#94a3b8,stroke-width:1.5px
+    style DB fill:#e2e8f0,color:#1e293b,stroke:#64748b
+    style Vercel fill:#f8fafc,color:#1e293b,stroke:#cbd5e1
+    style AWS fill:#f8fafc,color:#1e293b,stroke:#cbd5e1
+    style Supabase fill:#f8fafc,color:#1e293b,stroke:#cbd5e1
+```
+### Component Diagram — Wallet & Transaction Internal Structure
+```mermaid
+graph TB
+    subgraph controllers["REST Controllers"]
+        WC["WalletController\n/api/wallet"]
+        TC["TransactionController\n/api/transaction"]
+    end
+ 
+    subgraph dtos["DTOs"]
+        WReq["WalletRequest\nuserID, amount"]
+        TrResp["TransactionResponse\nid, type, amount, status, description"]
+    end
+ 
+    subgraph services["Service Layer"]
+        WTS["WalletTransactionService\n(Interface)"]
+        WTSI["WalletTransactionServiceImpl\norchestrates wallet + transaction ops"]
+        WS["WalletService\n(Interface)"]
+        WSI["WalletServiceImpl\nbalance CRUD, credit, debit"]
+        TrS["TransactionService\n(Interface)"]
+        TrSI["TransactionServiceImpl\ncreate, markSuccess, markFailed"]
+    end
+ 
+    subgraph domain["Domain Models"]
+        Wallet["Wallet\nuserID, balance\ncredit(), debit()"]
+        Trx["Transaction\nwalletId, userId, type\namount, status, description, orderId"]
+        TrType["«enum» TransactionType\nTOP_UP | WITHDRAW\nREFUND | PAYMENT"]
+        TrStatus["«enum» TransactionStatus\nPENDING | SUCCESS | FAILED"]
+    end
+ 
+    subgraph repos["Repositories"]
+        WRepo["WalletRepository\nfindByUserId\nfindByUserIdForUpdate"]
+        TrRepo["TransactionRepository\nfindByWalletId\nfindByIdForUpdate"]
+    end
+ 
+    subgraph security["Security"]
+        AuthN["Spring Security\n@AuthenticationPrincipal"]
+    end
+ 
+    DB[("PostgreSQL")]
+ 
+    WC --> WReq
+    WC --> WTSI
+    WC --> WSI
+    TC --> TrResp
+    TC --> WTSI
+    TC --> AuthN
+ 
+    WTS --> WTSI
+    WTSI --> WSI
+    WTSI --> TrSI
+    WS --> WSI
+    TrS --> TrSI
+ 
+    WSI --> WRepo
+    TrSI --> TrRepo
+    TrSI --> WSI
+ 
+    WRepo --> Wallet
+    TrRepo --> Trx
+    Trx --> TrType
+    Trx --> TrStatus
+ 
+    WRepo --> DB
+    TrRepo --> DB
+ 
+    style controllers fill:#7C3AED,color:#fff,stroke:#6D28D9
+    style services fill:#1E3A5F,color:#E0F2FE,stroke:#0EA5E9
+    style domain fill:#1A2E1A,color:#D1FAE5,stroke:#10B981
+    style repos fill:#3B1F1F,color:#FEE2E2,stroke:#EF4444
+    style dtos fill:#1F2937,color:#F3F4F6,stroke:#6B7280
+    style security fill:#4A1942,color:#FAE8FF,stroke:#A855F7
+    style WTSI fill:#0EA5E9,color:#fff,stroke:#0284C7
+    style WSI fill:#6366F1,color:#fff,stroke:#4F46E5
+    style TrSI fill:#8B5CF6,color:#fff,stroke:#7C3AED
+    style DB fill:#3ECF8E,color:#fff,stroke:#22C55E
+```
+
+### Code Diagram — Class Relationships
+```mermaid
+classDiagram
+    class WalletController {
+        -WalletService walletService
+        -WalletTransactionService walletTransactionService
+        +requestTopUp(WalletRequest) ResponseEntity~Transaction~
+        +confirmTopUp(transactionId) ResponseEntity~String~
+        +withdraw(WalletRequest) ResponseEntity~String~
+        +getBalance(userId) ResponseEntity
+    }
+ 
+    class TransactionController {
+        -WalletTransactionService walletTransactionService
+        +getHistory(User, userId) ResponseEntity~List~TransactionResponse~~
+    }
+ 
+    class WalletTransactionService {
+        <<interface>>
+        +requestTopUp(userId, amount) Transaction
+        +confirmTopUp(transactionId) void
+        +requestWithdraw(userId, amount) void
+        +refund(userId, amount) void
+        +requestPayment(userId, orderId, amount) Transaction
+        +getTransactionHistory(userId) List~Transaction~
+    }
+ 
+    class WalletTransactionServiceImpl {
+        -WalletService walletService
+        -TransactionService transactionService
+        +requestTopUp(userId, amount) Transaction
+        +confirmTopUp(transactionId) void
+        +requestWithdraw(userId, amount) void
+        +refund(userId, amount) void
+        +requestPayment(userId, orderId, amount) Transaction
+        +getTransactionHistory(userId) List~Transaction~
+    }
+ 
+    class WalletService {
+        <<interface>>
+        +createWallet(userId) Wallet
+        +credit(userId, amount) void
+        +debit(userId, amount) void
+        +getBalance(userId) BigDecimal
+        +findWallet(userId) Wallet
+        +findWalletForUpdate(userId) Wallet
+    }
+ 
+    class WalletServiceImpl {
+        -WalletRepository walletRepository
+        +createWallet(userId) Wallet
+        +credit(userId, amount) void
+        +debit(userId, amount) void
+        +getBalance(userId) BigDecimal
+        +findWallet(userId) Wallet
+        +findWalletForUpdate(userId) Wallet
+    }
+ 
+    class TransactionService {
+        <<interface>>
+        +getUserTransactions(userId) List~Transaction~
+        +getTransactionById(id) Transaction
+        +createTransaction(wallet, type, amount, desc) Transaction
+        +markSuccess(transactionId) void
+        +markFailed(transactionId) void
+    }
+ 
+    class TransactionServiceImpl {
+        -TransactionRepository transactionRepository
+        -WalletService walletService
+        +getUserTransactions(userId) List~Transaction~
+        +getTransactionById(id) Transaction
+        +createTransaction(wallet, type, amount, desc) Transaction
+        +markSuccess(transactionId) void
+        +markFailed(transactionId) void
+    }
+ 
+    class Wallet {
+        -UUID id
+        -UUID userId
+        -BigDecimal balance
+        +credit(amount) void
+        +debit(amount) void
+        +getBalance() BigDecimal
+    }
+ 
+    class Transaction {
+        -UUID id
+        -UUID walletId
+        -UUID userId
+        -TransactionType type
+        -BigDecimal amount
+        -TransactionStatus status
+        -String description
+        -UUID orderId
+        +markSuccess() void
+        +markFailed() void
+    }
+ 
+    class TransactionType {
+        <<enumeration>>
+        TOP_UP
+        WITHDRAW
+        REFUND
+        PAYMENT
+    }
+ 
+    class TransactionStatus {
+        <<enumeration>>
+        PENDING
+        SUCCESS
+        FAILED
+    }
+ 
+    class WalletRequest {
+        -UUID userId
+        -BigDecimal amount
+    }
+ 
+    class TransactionResponse {
+        -UUID id
+        -TransactionType type
+        -BigDecimal amount
+        -TransactionStatus status
+        -String description
+    }
+ 
+    WalletController --> WalletService
+    WalletController --> WalletTransactionService
+    TransactionController --> WalletTransactionService
+ 
+    WalletTransactionService <|.. WalletTransactionServiceImpl
+    WalletService <|.. WalletServiceImpl
+    TransactionService <|.. TransactionServiceImpl
+ 
+    WalletTransactionServiceImpl --> WalletService
+    WalletTransactionServiceImpl --> TransactionService
+    TransactionServiceImpl --> WalletService
+ 
+    WalletServiceImpl --> Wallet
+    TransactionServiceImpl --> Transaction
+ 
+    Transaction --> TransactionType
+    Transaction --> TransactionStatus
+ 
+    WalletController ..> WalletRequest
+    TransactionController ..> TransactionResponse
+```
+
+### Sequence Diagram — Top-Up Flow (Request → Confirm)
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant WCtrl as WalletController
+    participant WTS as WalletTransactionServiceImpl
+    participant WS as WalletServiceImpl
+    participant TrS as TransactionServiceImpl
+    participant WRepo as WalletRepository
+    participant TrRepo as TransactionRepository
+ 
+    Note over C, TrRepo: Phase 1 — Request Top-Up
+    C->>WCtrl: POST /api/wallet/topup/request { userId, amount }
+    WCtrl->>WTS: requestTopUp(userId, amount)
+    WTS->>WS: findWallet(userId)
+    WS->>WRepo: findByUserId(uuid)
+    WRepo-->>WS: Wallet
+    WS-->>WTS: Wallet
+    WTS->>TrS: createTransaction(wallet, TOP_UP, amount, "Top Up Request")
+    TrS->>TrRepo: save(Transaction{status=PENDING})
+    TrRepo-->>TrS: Transaction
+    TrS-->>WTS: Transaction
+    WTS-->>WCtrl: Transaction
+    WCtrl-->>C: 200 OK — Transaction (PENDING)
+ 
+    Note over C, TrRepo: Phase 2 — Confirm Top-Up (e.g. after payment gateway callback)
+    C->>WCtrl: POST /api/wallet/topup/confirm/{transactionId}
+    WCtrl->>WTS: confirmTopUp(transactionId)
+    WTS->>TrS: getTransactionById(transactionId)
+    TrS->>TrRepo: findById(uuid)
+    TrRepo-->>TrS: Transaction{status=PENDING}
+    TrS-->>WTS: Transaction
+    WTS->>WS: credit(userId, amount)
+    WS->>WRepo: findByUserId → wallet.credit(amount)
+    WRepo-->>WS: updated Wallet
+    WTS->>TrS: markSuccess(transactionId)
+    TrS->>TrRepo: transaction.markSuccess()
+    WTS-->>WCtrl: void
+    WCtrl-->>C: 200 OK — "Top up confirmed"
+```
+
+### Sequence Diagram — Withdraw & Payment Flow
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant WCtrl as WalletController
+    participant WTS as WalletTransactionServiceImpl
+    participant WS as WalletServiceImpl
+    participant TrS as TransactionServiceImpl
+    participant WRepo as WalletRepository
+    participant TrRepo as TransactionRepository
+ 
+    Note over C, TrRepo: Withdraw Flow
+    C->>WCtrl: POST /api/wallet/withdraw { userId, amount }
+    WCtrl->>WTS: requestWithdraw(userId, amount)
+    WTS->>WS: findWallet(userId)
+    WS->>WRepo: findByUserId(uuid)
+    WRepo-->>WS: Wallet
+    WS-->>WTS: Wallet
+ 
+    alt Insufficient Balance
+        WTS-->>WCtrl: throw InsufficientBalanceException
+        WCtrl-->>C: 400 Bad Request
+    else Sufficient Balance
+        WTS->>TrS: createTransaction(wallet, WITHDRAW, amount, "Withdraw Request")
+        TrS->>TrRepo: save(Transaction{PENDING})
+        TrRepo-->>TrS: Transaction
+        WTS->>WS: debit(userId, amount)
+        WS->>WRepo: wallet.debit(amount)
+        WTS->>TrS: markSuccess(transactionId)
+        TrS->>TrRepo: transaction.markSuccess()
+        WTS-->>WCtrl: void
+        WCtrl-->>C: 200 OK — "Withdraw success"
+    end
+ 
+    Note over C, TrRepo: Payment Flow (called internally by Order Module)
+    C->>WTS: requestPayment(userId, orderId, amount)
+    WTS->>WS: findWallet(userId)
+    WS-->>WTS: Wallet
+    WTS->>TrS: createTransaction(wallet, PAYMENT, amount, "Payment for order X")
+    TrS->>TrRepo: save(Transaction{PENDING})
+    TrRepo-->>TrS: Transaction
+    WTS->>WTS: trx.setOrderId(orderId)
+    WTS->>WS: debit(userId, amount)
+    WTS->>TrS: markSuccess(transactionId)
+    WTS-->>C: Transaction{SUCCESS}
+```
+
+
+## 11. Conclusion
+The current architecture is suitable for the current stage of the project because it keeps development, integration, and deployment relatively simple. Using a modular monolith allows the team to implement features more quickly while maintaining consistent communication between modules such as Authentication, Inventory, Order, and Wallet.
+
+However, the architecture may face challenges if the platform grows significantly in terms of users, transactions, and concurrency. Features such as flash-sale or “war” sessions, wallet balance mutation, refund processing, and concurrent checkout operations introduce higher risks of bottlenecks and data inconsistency.
+
+Risk storming is important because it helps identify these architectural risks before they become production problems. By analyzing possible future failure scenarios early, the team can better understand which modules may eventually require stronger isolation, scalability improvements, and more reliable transaction handling.
+
+The proposed future architecture focuses on gradually separating high-risk modules such as Order, Wallet, and Inventory services while introducing caching, asynchronous processing, and better scalability strategies. This approach allows the system to evolve incrementally without introducing unnecessary complexity too early.
