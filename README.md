@@ -143,3 +143,119 @@ graph TB
 | Architecture Style | Modular monolith                   | Easier integration and simpler development workflow                 | Tight coupling between modules can reduce scalability and fault isolation    |
 | Deployment Process | Automated CI/CD pipeline           | Faster integration and deployment workflow                          | Faulty deployment may directly impact production services                    |
 | Observability      | Basic logs and monitoring          | Sufficient for MVP-scale debugging                                  | Difficult to trace failures if traffic and concurrency increase              |
+
+## 4. Future Use Case
+
+The current implementation is suitable for an MVP-scale platform, but the architecture may face challenges if the platform grows significantly in terms of users and transaction volume.
+
+In the future, JSON may evolve into a larger jastip platform that supports:
+- high traffic during flash-sale or “war” sessions
+- large numbers of concurrent checkout requests
+- increasing wallet transactions and refunds
+- more complex KYC verification processes
+- higher transaction monitoring requirements for Admins
+
+A successful platform introduces new technical challenges because many users may access the same products and wallet services simultaneously. This is especially important for limited-stock products and flash-sale events where hundreds of users may compete for the same item at the same time.
+
+The architecture must eventually handle:
+- concurrent stock reservation without overselling
+- safe wallet deduction and refund processing
+- reliable transaction history recording
+- scalable order processing
+- faster monitoring and issue tracing by admins
+
+Without architectural improvements, increased traffic may lead to inconsistent stock, duplicate transactions, slower response times, and operational difficulties.
+
+## 5. Risk Storming
+
+Risk storming is applied because the current architecture is still designed as a modular monolith with one backend runtime and one shared database. While this approach is effective for early-stage development, future growth may expose scalability and consistency problems.
+
+The goal of risk storming is to identify which parts of the system are most vulnerable when the platform experiences higher traffic, more transactions, and heavier concurrency.
+
+### Main risks
+| Risk                              | Why It Matters                                          | Possible Failure                                |
+| --------------------------------- | ------------------------------------------------------- | ----------------------------------------------- |
+| Overselling during war sessions   | Many users may checkout the same product simultaneously | Stock becomes negative or inconsistent          |
+| Wallet concurrency issues         | Multiple balance updates may happen at the same time    | Duplicate deduction or incorrect balance        |
+| Shared backend bottleneck         | All modules run in one Spring Boot application          | One heavy process slows the entire system       |
+| Shared database contention        | Order, wallet, and inventory access the same database   | Slow queries and transaction conflicts          |
+| Refund inconsistency              | Failed cancellation or partial refund handling          | User balance mismatch                           |
+| Manual admin verification scaling | More KYC submissions increase admin workload            | Slower verification and dispute handling        |
+| Limited observability             | Logs are still basic and centralized                    | Difficult to trace failures under heavy traffic |
+
+
+### Why not keep everything as-is
+Risk storming helps the team analyze architectural weaknesses before the system grows larger. Instead of focusing only on current functionality, the technique encourages the team to think about future operational problems such as concurrency, scalability, transaction consistency, and system reliability.
+
+This is especially important for JSON because the platform contains several high-risk operations:
+- flash-sale stock competition
+- wallet balance mutation
+- payment and refund processing
+- KYC verification
+- multi-module transaction flows
+
+By identifying these risks early, the team can design future improvements more carefully instead of waiting until failures occur in production.
+
+## 6. Future Architecture
+As the platform grows, several modules may need to be separated to reduce bottlenecks and improve scalability. The current modular monolith architecture is suitable for MVP development, but high-concurrency operations such as checkout, stock reservation, wallet deduction, and refund processing may eventually require stronger isolation.
+
+The future architecture focuses on separating modules that have different scalability and consistency requirements while still keeping the system manageable for the development team.
+
+```mermaid
+graph TB
+    Client["Web / Mobile Client"]
+
+    Gateway["API Gateway"]
+
+    Auth["Authentication & Profile Service"]
+    Inventory["Inventory & Catalog Service"]
+    Order["Order Service"]
+    Wallet["Wallet & Transactions Service"]
+
+    Cache["Redis Cache / Rate Limiter"]
+
+    DBAuth[("Auth DB")]
+    DBInventory[("Inventory DB")]
+    DBOrder[("Order DB")]
+    DBWallet[("Wallet DB")]
+
+    Queue["Message Queue"]
+
+    Client --> Gateway
+
+    Gateway --> Auth
+    Gateway --> Inventory
+    Gateway --> Order
+    Gateway --> Wallet
+
+    Order --> Inventory
+    Order --> Wallet
+
+    Gateway --> Cache
+    Order --> Cache
+
+    Order --> Queue
+    Wallet --> Queue
+
+    Auth --> DBAuth
+    Inventory --> DBInventory
+    Order --> DBOrder
+    Wallet --> DBWallet
+
+    style Gateway fill:#F97316,color:#fff,stroke:#EA580C
+    style Auth fill:#6366F1,color:#fff,stroke:#4F46E5
+    style Inventory fill:#06B6D4,color:#fff,stroke:#0891B2
+    style Order fill:#EF4444,color:#fff,stroke:#DC2626
+    style Wallet fill:#10B981,color:#fff,stroke:#059669
+    style Cache fill:#8B5CF6,color:#fff,stroke:#7C3AED
+    style Queue fill:#334155,color:#fff,stroke:#0F172A
+```
+
+### Future architecture decisions
+- separate Authentication & Profile because identity and KYC operations have different security requirements compared to other modules
+- separate Wallet & Transactions because balance mutation and refund processing require stronger consistency and auditability
+- isolate Order Service because checkout and flash-sale operations generate the highest concurrency pressure
+- separate Inventory Service to reduce stock management conflicts during war or flash-sale events
+- use Redis cache and rate limiting to reduce excessive requests during flash-sale periods
+- use a message queue for asynchronous processing such as transaction logging, notification events, and background processing
+- split databases gradually to reduce contention caused by multiple modules accessing the same tables simultaneously
